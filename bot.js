@@ -33,17 +33,25 @@ const VERSION = 'laobinh-bot 3.0';
 
 const ENGINE = path.join(HERE, 'engine');
 const BIN = path.join(ENGINE, IS_WIN ? 'katago.exe' : 'katago');
-// Mạng chính: chọn mạng NHỎ 10 khối để chạy nhanh trên CPU (dùng cho bỏ lượt/xin thua,
-// quân chết, phân tích). Mạng người (Human SL) chỉ có bản 18 khối — chỉ tính 1 lần mỗi nước.
+// 3 mạng nơ-ron:
+//  - fast : lionffen b6c64 — siêu nhỏ, rất nhanh trên CPU, chỉ huấn luyện cho bàn 19
+//           (dùng cho bàn 19: quân chết, phân tích, bỏ lượt/xin thua)
+//  - big  : b18c384nbt-uec — mạng lớn, dùng cho bàn 9 và 13 (hoặc thay fast nếu không tải được)
+//  - human: b18c384nbt-humanv0 — bắt chước người ở từng trình độ; mỗi nước chỉ tính 1 lần
 const MODELS = {
-    main: { file: path.join(ENGINE, 'main.bin.gz'), urls: [
-        'https://d3dndmfyhecmj0.cloudfront.net/g170/neuralnets/g170e-b10c128-s1141046784-d204142634.bin.gz',
-        'https://d3dndmfyhecmj0.cloudfront.net/g170/neuralnets/g170-b10c128-s197428736-d67404019.bin.gz',
+    fast: { file: path.join(ENGINE, 'lionffen_b6c64_3x3_v10.txt.gz'), min: 2e5, optional: true, urls: [
+        'https://media.katagotraining.org/uploaded/networks/models_extra/lionffen_b6c64_3x3_v10.txt.gz'
+    ] },
+    big: { file: path.join(ENGINE, 'b18c384nbt-uec.bin.gz'), min: 2e7, urls: [
         'https://github.com/lightvector/KataGo/releases/download/v1.12.0/b18c384nbt-uec.bin.gz'
     ] },
-    human: { file: path.join(ENGINE, 'b18c384nbt-humanv0.bin.gz'), urls: ['https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz'] }
+    human: { file: path.join(ENGINE, 'b18c384nbt-humanv0.bin.gz'), min: 2e7, urls: [
+        'https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz',
+        'https://media.katagotraining.org/uploaded/networks/models_extra/b18c384nbt-humanv0.bin.gz'
+    ] }
 };
 const CFG_MAIN = path.join(ENGINE, 'main.cfg');
+const has = (m) => fs.existsSync(m.file) && fs.statSync(m.file).size > m.min;
 const CFG_HUMAN = path.join(ENGINE, 'human.cfg');
 
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -95,26 +103,29 @@ async function ensureEngine(tags = [KATAGO_TAG, 'v1.16.4', 'v1.15.3']) {
         fs.rmSync(zip, { force: true });
     }
     for (const [name, m] of Object.entries(MODELS)) {
-        if (fs.existsSync(m.file) && fs.statSync(m.file).size > 2e6) continue;
-        let ok = false;
+        if (has(m)) continue;
         for (const url of m.urls) {
             try {
                 log(`⬇️  Đang tải mạng nơ-ron ${name}: ${url.split('/').pop()}`);
                 await download(url, m.file);
-                if (fs.statSync(m.file).size > 2e6) { ok = true; break; }
+                if (has(m)) break;
             } catch (e) { log('   (không tải được, thử nguồn khác) ' + e.message); }
         }
-        if (!ok) throw new Error('Không tải được mạng nơ-ron ' + name);
+        if (!has(m)) {
+            if (m.optional) log(`⚠️ Không tải được mạng ${name} — dùng mạng lớn thay (chậm hơn).`);
+            else throw new Error('Không tải được mạng nơ-ron ' + name);
+        }
     }
     const cpus = os.cpus().length;
-    const threads = Math.max(1, Math.floor(cpus / 2));
+    const threads = Math.max(1, cpus);
     const common = ['logAllRequests = false', 'logAllResponses = false', 'logSearchInfo = false', 'logErrorsAndWarnings = true',
         'reportAnalysisWinratesAs = BLACK', 'nnRandomize = true', 'nnMutexPoolSizePowerOfTwo = 14'];
-    // KataGo 1: mạng chính nhỏ — quân chết, phân tích ván, bỏ lượt/xin thua
+    // Mạng chính (fast / big) — quân chết, phân tích ván, bỏ lượt/xin thua.
+    // Dùng hết số nhân CPU cho một việc (thường mỗi lúc chỉ có 1 việc).
     fs.writeFileSync(CFG_MAIN, [...common,
         'numAnalysisThreads = 2',                       // 2 bàn được xử lý song song
         `numSearchThreadsPerAnalysisThread = ${threads}`,
-        `nnMaxBatchSize = ${Math.max(4, threads * 2)}`,
+        `nnMaxBatchSize = ${Math.max(4, threads)}`,
         'nnCacheSizePowerOfTwo = 20'
     ].join('\n') + '\n');
     // KataGo 2: kèm mạng người — mỗi nước chỉ tính 1 lần để biết người ở trình đó hay đi đâu
@@ -173,8 +184,8 @@ class KataGo {
                     let ldd = '';
                     if (!IS_WIN) { try { ldd = execSync(`ldd "${BIN}" | grep "not found" || true`).toString(); } catch { } }
                     reject(new Error(`KataGo dừng (mã ${code}).\n${errBuf}\n${ldd ? 'Thiếu thư viện:\n' + ldd : ''}`));
-                } else {
-                    log('❌ KataGo bị dừng đột ngột (mã ' + code + '). Thoát để GitHub chạy lại khi được gọi.');
+                } else if (!this.stopping) {
+                    log(`❌ KataGo ${this.name} bị dừng đột ngột (mã ${code}). Thoát để GitHub chạy lại khi được gọi.`);
                     process.exit(1);
                 }
             });
@@ -207,11 +218,17 @@ class KataGo {
 // =============================================================================
 // 3. CÁC VIỆC SERVER GIAO
 // =============================================================================
+/** Bàn 19 dùng mạng siêu nhỏ (nếu có), bàn 9/13 dùng mạng lớn. */
+function mainFor(kg, job) {
+    return (job.size === 19 && kg.fast) ? { eng: kg.fast, fast: true } : { eng: kg.big, fast: false };
+}
+
 async function runJob(kg, job, report) {
+    const { eng, fast } = mainFor(kg, job);
     if (job.kind === 'genmove') {
         const t0 = Date.now();
-        const q = genmoveQuery(job);
-        const [hRes, mRes] = await Promise.all([kg.human.ask(q.human, 60000), q.main ? kg.main.ask(q.main, 60000) : null]);
+        const q = genmoveQuery(job, fast);
+        const [hRes, mRes] = await Promise.all([kg.human.ask(q.human, 60000), q.main ? eng.ask(q.main, 60000) : null]);
         const res = mergeGenmove(hRes, mRes);
         const decision = chooseMove(job, res);
         const ri = res.rootInfo || {};
@@ -219,25 +236,25 @@ async function runJob(kg, job, report) {
         return { decision };
     }
     if (job.kind === 'ownership') {
-        const res = await kg.main.ask(ownershipQuery(job), 90000);
+        const res = await eng.ask(ownershipQuery(job, fast), 90000);
         return { ownership: (res.ownership || []).map(v => Math.round(v * 100) / 100) };
     }
     if (job.kind === 'analyze') {
-        const q = analyzeQuery(job);
+        const q = analyzeQuery(job, fast);
         const total = q.analyzeTurns.length;
         const winrate = new Array(total).fill(null), score = new Array(total).fill(null);
         const t0 = Date.now();
         return await new Promise((resolve, reject) => {
             let got = 0, lastReport = 0;
-            const id = kg.main.query(q, (m) => {
-                if (m.error) { kg.main.done(id); reject(new Error(m.error)); return; }
+            const id = eng.query(q, (m) => {
+                if (m.error) { eng.done(id); reject(new Error(m.error)); return; }
                 if (m.isDuringSearch || typeof m.turnNumber !== 'number') return;
                 const ri = m.rootInfo || {};
                 if (winrate[m.turnNumber] === null) got++;
                 winrate[m.turnNumber] = ri.winrate ?? 0.5;
                 score[m.turnNumber] = ri.scoreLead ?? 0;
                 if (got === total) {
-                    kg.main.done(id);
+                    eng.done(id);
                     log(`📈 ${job.roomId}: phân tích ${total} thế cờ trong ${((Date.now() - t0) / 1000).toFixed(0)} giây`);
                     resolve({ winrate, score, visits: q.maxVisits });
                 } else if (Date.now() - lastReport > 3000) {
@@ -323,39 +340,56 @@ async function selftest(kg) {
     pts.forEach(([x, y], k) => moves.push({ x, y, c: k % 2 ? -1 : 1 }));
     let t0 = Date.now();
     const late = await runJob(kg, { ...empty19, moves, passCount: 1, kind: 'genmove', roomId: 'test', rank: '3k' }, () => { });
-    log(`✓ genmove cuối ván (có tìm 64 lượt): ${JSON.stringify(late.decision)} trong ${Date.now() - t0}ms`);
+    log(`✓ genmove cuối ván (có tìm thêm bằng mạng chính): ${JSON.stringify(late.decision)} trong ${Date.now() - t0}ms`);
     t0 = Date.now();
     const own = await runJob(kg, { ...empty19, moves, kind: 'ownership', roomId: 'test' }, () => { });
     log(`✓ ownership: ${own.ownership.length} giá trị trong ${Date.now() - t0}ms`);
     t0 = Date.now();
     const an = await runJob(kg, { ...empty19, moves, kind: 'analyze', roomId: 'test' }, () => { });
     log(`✓ analyze: winrate Đen = ${an.winrate.map(v => (v * 100).toFixed(0) + '%').join(' ')} trong ${Date.now() - t0}ms`);
+    for (const size of [9, 13]) {
+        const mv = [[2, 2], [size - 3, size - 3], [size - 3, 2], [2, size - 3], [4, 4], [size - 5, 4]].map(([x, y], k) => ({ x, y, c: k % 2 ? -1 : 1 }));
+        const base = { ...empty19, size, komi: 6.5, moves: mv, roomId: 'test' };
+        t0 = Date.now();
+        const g = await runJob(kg, { ...base, kind: 'genmove', rank: '5k', passCount: 1 }, () => { });
+        const o = await runJob(kg, { ...base, kind: 'ownership' }, () => { });
+        log(`✓ bàn ${size}: nước cuối ván ${JSON.stringify(g.decision)} + quân chết (${o.ownership.length} điểm) trong ${Date.now() - t0}ms`);
+    }
     log('✅ TỰ KIỂM TRA THÀNH CÔNG — KataGo chạy tốt trên máy này.');
 }
 
 // =============================================================================
+const RUNNING = [];
+async function startEngines() {
+    for (const k of RUNNING.splice(0)) { k.stopping = true; try { k.p.kill(); } catch { } }
+    const mk = (name, args) => { const k = new KataGo(name, args); RUNNING.push(k); return k; };
+    const big = mk('lớn', ['-config', CFG_MAIN, '-model', MODELS.big.file]);
+    let fast = has(MODELS.fast) ? mk('nhanh', ['-config', CFG_MAIN, '-model', MODELS.fast.file]) : null;
+    const [rBig, rFast] = await Promise.allSettled([big.start(), fast ? fast.start() : null]);
+    if (rBig.status === 'rejected') throw rBig.reason;
+    if (rFast.status === 'rejected') { log('⚠️ Mạng siêu nhỏ không chạy được, bàn 19 sẽ dùng mạng lớn: ' + rFast.reason.message.split('\n')[0]); fast = null; }
+    // Tiến trình mạng người cần 1 mạng chính đi kèm: lấy mạng nhẹ nhất có được
+    const human = mk('người', ['-config', CFG_HUMAN, '-model', (fast ? MODELS.fast : MODELS.big).file, '-human-model', MODELS.human.file]);
+    await human.start();
+    return { fast, big, human };
+}
+
 async function main() {
     log(`${VERSION} · ${IS_CLOUD ? 'GitHub Actions' : 'máy cá nhân'} · ${os.cpus().length} nhân CPU`);
     if (!SELFTEST && !BOT_SECRET) { log('❌ Thiếu BOT_SECRET (đặt trong GitHub → Settings → Secrets → Actions).'); process.exit(1); }
     let info = await ensureEngine();
-    const makeEngines = () => ({
-        main: new KataGo('chính', ['-config', CFG_MAIN, '-model', MODELS.main.file]),
-        human: new KataGo('người', ['-config', CFG_HUMAN, '-model', MODELS.main.file, '-human-model', MODELS.human.file])
-    });
-    let kg = makeEngines();
     log('🚀 Đang nạp mạng nơ-ron vào bộ nhớ…');
-    try { await Promise.all([kg.main.start(), kg.human.start()]); }
+    let kg;
+    try { kg = await startEngines(); }
     catch (e) {
         // Bản KataGo mới không chạy được trên máy này => thử bản cũ ổn định
         log('⚠️ ' + e.message);
-        for (const k of Object.values(kg)) { try { k.p.kill(); } catch { } }
         log('↩️  Thử lại với KataGo v1.15.3…');
-        for (const f of fs.readdirSync(ENGINE)) if (!f.endsWith('.bin.gz')) fs.rmSync(path.join(ENGINE, f), { force: true, recursive: true });
+        for (const f of fs.readdirSync(ENGINE)) if (!/\.(bin|txt)\.gz$/.test(f)) fs.rmSync(path.join(ENGINE, f), { force: true, recursive: true });
         info = await ensureEngine(['v1.15.3']);
-        kg = makeEngines();
-        await Promise.all([kg.main.start(), kg.human.start()]);
+        kg = await startEngines();
     }
-    log(`✅ KataGo sẵn sàng (mạng chính ${info.threads} luồng × 2 bàn, mạng người 1 luồng × 2 bàn)`);
+    log(`✅ KataGo sẵn sàng · bàn 19: ${kg.fast ? 'mạng siêu nhỏ lionffen' : 'mạng lớn b18'} · bàn 9/13: mạng lớn b18 · ${info.threads} luồng`);
     if (SELFTEST) { await selftest(kg); process.exit(0); }
     connect(kg, info);
 }
