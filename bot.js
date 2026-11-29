@@ -348,7 +348,7 @@ async function selftest(kg) {
     const an = await runJob(kg, { ...empty19, moves, kind: 'analyze', roomId: 'test' }, () => { });
     log(`✓ analyze: winrate Đen = ${an.winrate.map(v => (v * 100).toFixed(0) + '%').join(' ')} trong ${Date.now() - t0}ms`);
     for (const size of [9, 13]) {
-        const mv = [[2, 2], [size - 3, size - 3], [size - 3, 2], [2, size - 3], [4, 4], [size - 5, 4]].map(([x, y], k) => ({ x, y, c: k % 2 ? -1 : 1 }));
+        const mv = [[2, 2], [size - 3, size - 3], [size - 3, 2], [2, size - 3], [4, 4], [size - 5, size - 3]].map(([x, y], k) => ({ x, y, c: k % 2 ? -1 : 1 }));
         const base = { ...empty19, size, komi: 6.5, moves: mv, roomId: 'test' };
         t0 = Date.now();
         const g = await runJob(kg, { ...base, kind: 'genmove', rank: '5k', passCount: 1 }, () => { });
