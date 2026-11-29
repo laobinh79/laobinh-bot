@@ -1,3 +1,4 @@
 limit=0
 shards=20
-# chạy toàn kho (bài đã xong sẽ không làm lại)
+version=2
+# chạy toàn kho bằng bộ giải v2 (máy chống cự tới khi hết nước đe doạ)

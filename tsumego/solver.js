@@ -23,10 +23,11 @@ export const sgfToI = (s) => (s.charCodeAt(1) - 97) * N + (s.charCodeAt(0) - 97)
 export const iToSgf = (i) => String.fromCharCode(97 + (i % N), 97 + Math.floor(i / N));
 const points = (s) => { const o = []; for (let k = 0; k + 1 < s.length; k += 2) o.push(sgfToI(s.slice(k, k + 2))); return o; };
 
+export const SOLVER_VERSION = 2;
 export const DEFAULTS = {
-    rootVisits: 3000, nodeVisits: 1000, checkVisits: 800,
+    rootVisits: 3000, nodeVisits: 800, checkVisits: 500,
     maxDepth: 6,            // số nước tối đa của học viên trong một đường
-    maxQueries: 60,         // giới hạn số lần hỏi KataGo cho một bài
+    maxQueries: 80,         // giới hạn số lần hỏi KataGo cho một bài
     winOk: 0.6,             // sau nước của học viên, tỉ lệ thắng ≥ ngần này = nước đúng
     winSolved: 0.93,        // máy chống cự cách nào cũng không xuống dưới ngần này = bài đã ngã ngũ
     rootMustWin: 0.7        // nước tốt nhất phải thắng chắc, không thì bài không hợp với máy -> giữ đáp án sách
@@ -164,39 +165,43 @@ async function buildTree({ pl, B, W, frame, book, analyze, O }) {
     if (!firsts.length) return { why: 'không có nước đúng hợp lệ', queries };
 
     // ------------------------------------------------------------ 4. nước học viên + máy chống cự (đệ quy)
+    // Sau nước đúng của học viên: máy chống cự bằng các nước ĐE DOẠ THẬT (học viên bỏ lượt thì thua).
+    // Máy không còn nước đe doạ nào => bài đã ngã ngũ, kết thúc đúng ngay ở nước của học viên.
     async function playerNode(moves, m, depth, replyCap) {
         const seq = [...moves, [pl, m.i]];
         const node = { m: iToSgf(m.i) };
-        if (depth >= O.maxDepth || queries >= O.maxQueries - 2) { node.r = 1; return node; }
+        if (depth >= O.maxDepth || queries >= O.maxQueries - 3) { node.r = 1; return node; }
         const q = await tryAsk(seq, O.nodeVisits);
         if (!q) { node.r = 1; return node; }
-        const opp = q.infos.filter(o => !o.pass && inRegion.has(o.i) && o.visits >= Math.max(8, 0.08 * q.total));
-        if (!opp.length) { node.r = 1; return node; }
-        const minWp = Math.min(...opp.map(o => o.wp));
-        if (minWp >= O.winSolved) { node.r = 1; return node; }       // máy chống cách nào cũng thua: bài đã xong
-        const replies = opp.filter(o => o.wp <= minWp + 0.1).sort((a, b) => a.wp - b.wp).slice(0, replyCap)
+        // các cách chống của máy, mạnh nhất trước (nhiều lượt tìm nhất = KataGo coi là nước tốt nhất cho máy)
+        const opp = q.infos.filter(o => !o.pass && inRegion.has(o.i) && o.visits >= Math.max(8, 0.06 * q.total))
+            .sort((a, b) => b.visits - a.visits)
             .filter(o => legalPlain(seq, o.i, -pl) && consistent([...seq, [-pl, o.i]]));
         const kids = [];
-        for (const rep of replies) { const k = await replyNode(seq, rep, depth); if (k) kids.push(k); }
+        for (const rep of opp.slice(0, replyCap + 1)) {            // xét thêm 1 cách dự phòng nếu cách đầu vô hại
+            if (kids.length >= replyCap) break;
+            const k = await replyNode(seq, rep, depth);
+            if (k && !k.harmless) kids.push(k.node);
+        }
         if (!kids.length) node.r = 1; else node.n = kids;
         return node;
     }
+    // Trả về { node } hoặc { harmless: true } nếu nước của máy không đe doạ gì (học viên bỏ lượt vẫn thắng chắc).
     async function replyNode(moves, rep, depth) {
         const seq = [...moves, [-pl, rep.i]];
         const node = { m: iToSgf(rep.i) };
-        if (queries >= O.maxQueries - 1) { node.r = 1; return node; }
-        // học viên có cần đáp không? (bỏ lượt vẫn thắng chắc = bài đã xong)
+        if (queries >= O.maxQueries - 2) return { harmless: true };
         const pq = await tryAsk([...seq, [pl, -1]], O.checkVisits);
-        if (pq && pq.wp >= 0.85) { node.r = 1; return node; }
+        if (pq && pq.wp >= 0.85) return { harmless: true };
         const q = await tryAsk(seq, O.nodeVisits);
-        if (!q) { node.r = 1; return node; }
+        if (!q) return { harmless: true };
         const mine = q.infos.filter(v => !v.pass && inRegion.has(v.i));
         const bestHere = Math.max(0, ...mine.filter(v => v.visits >= 8).map(v => v.wp));
         if (bestHere < 0.5) return null;               // mâu thuẫn với lần tìm trước: bỏ nhánh này
         const nexts = mine.filter(v => v.visits >= Math.max(8, 0.05 * q.total) && v.wp >= O.winOk && v.wp >= bestHere - 0.25)
             .sort((a, b) => b.wp - a.wp).slice(0, 3)
             .filter(v => legalPlain(seq, v.i, pl) && consistent([...seq, [pl, v.i]]));
-        if (!nexts.length) { node.r = 1; return node; }
+        if (!nexts.length) return { harmless: true };
         const kids = [];
         for (const v of nexts) kids.push(await playerNode(seq, v, depth + 1, 1));
         // một nước sai hay gặp ở bước này (nếu có), kèm nước bẻ lấy từ đường biến chính
@@ -205,7 +210,7 @@ async function buildTree({ pl, B, W, frame, book, analyze, O }) {
             kids.push({ m: iToSgf(wrong.i), r: 0, n: [{ m: iToSgf(wrong.pv[1]), r: 0 }] });
         }
         node.n = kids;
-        return node;
+        return { node };
     }
 
     const tree = [];

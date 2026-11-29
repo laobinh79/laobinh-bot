@@ -58,6 +58,9 @@ function fakeAnalyze(q) {
         case `${A_} ${P_} pass`: return r(0.3, []);
         case `${A_} ${P_}`: return r(0.9, [mi(S, 300, 0.95, 0.6)]);
         case `${A_} ${P_} ${S_}`: return r(0.99, [mi(Q, 300, 0.98, 0.5)]);
+        case `${A_} ${P_} ${S_} ${Q_} pass`: return r(0.95, []);
+        case `${B_} ${P_} pass`: return r(0.95, []);
+        case `${B_} ${Q_} pass`: return r(0.95, []);
         case `${A_} ${Q_} pass`: return r(0.9, []);
         case B_: return r(0.95, [mi(P, 300, 0.96, 0.5), mi(Q, 200, 0.97, 0.3)]);
         default: return r(0.5, []);
@@ -80,13 +83,12 @@ await t('Dựng cây: 2 nước đầu đúng, máy chống 2 cách, học viên
     const firsts = tree.filter(n => n.r !== 0).map(n => sgfToI(n.m));
     assert.deepEqual(firsts.sort(), [A, Bm].sort(), 'cả đáp án sách lẫn nước đúng khác của máy');
     const nA = tree.find(n => sgfToI(n.m) === A);
-    assert.equal(nA.n.length, 2, 'máy chống cự 2 cách mạnh nhất');
-    const viaP = nA.n.find(n => sgfToI(n.m) === P);
-    assert.equal(sgfToI(viaP.n[0].m), S); assert.equal(viaP.n[0].r, 1, 'đáp S xong thì bài đã ngã ngũ');
-    const viaQ = nA.n.find(n => sgfToI(n.m) === Q);
-    assert.equal(viaQ.r, 1, 'máy đi Q vô hại -> bài xong');
+    assert.equal(nA.n.length, 1, 'chỉ P là đe doạ thật (Q vô hại bị bỏ)');
+    const viaP = nA.n[0];
+    assert.equal(sgfToI(viaP.m), P);
+    assert.equal(sgfToI(viaP.n[0].m), S); assert.equal(viaP.n[0].r, 1, 'đáp S xong, máy hết nước đe doạ -> đúng');
     const nB = tree.find(n => sgfToI(n.m) === Bm);
-    assert.equal(nB.r, 1, 'sau B máy chống cách nào cũng thua -> xong ngay');
+    assert.equal(nB.r, 1, 'sau B máy không còn nước đe doạ nào -> xong ngay');
     const wrong = tree.find(n => n.r === 0);
     assert.equal(sgfToI(wrong.m), X); assert.equal(sgfToI(wrong.n[0].m), Y, 'nước bẻ lấy từ đường biến chính');
     // độ khó: tìm ra nước đúng ~6k -> trộn với sách (1500)

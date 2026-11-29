@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureEngine, KataGo, MODELS, ENGINE, CFG_HUMAN, has, log } from '../lib/engine.js';
-import { solveProblem } from './solver.js';
+import { solveProblem, SOLVER_VERSION } from './solver.js';
 
 const arg = (name, def) => { const k = process.argv.indexOf('--' + name); return k > 0 ? process.argv[k + 1] : def; };
 const SHARD = +arg('shard', 0), OF = +arg('of', 1), LIMIT = +arg('limit', 0), MINUTES = +arg('minutes', 330);
@@ -39,7 +39,7 @@ async function http(p, body) {
 async function main() {
     if (!SECRET) { log('❌ Thiếu BOT_SECRET'); process.exit(1); }
     log(`Phần ${SHARD + 1}/${OF} · ${os.cpus().length} nhân CPU`);
-    const jobs = await http(`/api/tsumego/ai/jobs?shard=${SHARD}&of=${OF}${LIMIT ? '&limit=' + LIMIT : ''}`);
+    const jobs = await http(`/api/tsumego/ai/jobs?v=${SOLVER_VERSION}&shard=${SHARD}&of=${OF}${LIMIT ? '&limit=' + LIMIT : ''}`);
     const problems = jobs.problems;
     log(`Nhận ${problems.length} bài (${problems.filter(p => p.mode === 'tree').length} bài dựng cây, còn lại chỉ ước độ khó)`);
     if (!problems.length) { log('✅ Không còn bài nào cần làm.'); return; }
@@ -68,7 +68,7 @@ async function main() {
         if (!pending.length || (!force && pending.length < 20 && Date.now() - lastFlush < 180000)) return;
         const batch = pending.splice(0, pending.length);
         lastFlush = Date.now();
-        try { await http('/api/tsumego/ai/results', { results: batch }); }
+        try { await http('/api/tsumego/ai/results', { v: SOLVER_VERSION, results: batch }); }
         catch (e) { log('⚠️ Gửi kết quả lỗi, giữ lại gửi sau: ' + e.message); pending.unshift(...batch); if (e.fatal) throw e; }
     };
 
