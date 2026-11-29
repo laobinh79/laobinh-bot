@@ -79,7 +79,10 @@ async function ensureEngine(tags = [KATAGO_TAG, 'v1.16.4', 'v1.15.3']) {
                 if (!r.ok) continue;
                 const rel = await r.json();
                 const zips = (rel.assets || []).filter(a => a.name.endsWith('.zip') && a.name.includes(want));
-                asset = zips.find(a => a.name.includes('eigenavx2')) || zips.find(a => a.name.includes('eigen'));
+                // Bỏ bản "+bs50" (cho bàn tới 50×50): nó tính trên lưới 50×50 nên chậm gấp nhiều lần
+                const normal = zips.filter(a => !/bs\d+/i.test(a.name));
+                asset = normal.find(a => a.name.includes('eigenavx2')) || normal.find(a => a.name.includes('eigen'))
+                    || zips.find(a => a.name.includes('eigenavx2')) || zips.find(a => a.name.includes('eigen'));
                 if (asset) { log(`KataGo ${tag}: ${asset.name}`); fs.writeFileSync(path.join(ENGINE, 'version.txt'), tag); break; }
             } catch { }
         }

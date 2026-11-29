@@ -1,6 +1,6 @@
 // Kiểm thử phần chọn nước (không cần KataGo): node test/select.test.mjs
 import assert from 'node:assert/strict';
-import { genmoveQuery, mergeGenmove, analyzeQuery, chooseMove, toGtp, fromGtp, baseQuery } from '../lib/select.js';
+import { RANKS, genmoveQuery, mergeGenmove, analyzeQuery, chooseMove, toGtp, fromGtp, baseQuery } from '../lib/select.js';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('✓', name); };
@@ -21,7 +21,7 @@ t('Truy vấn: chấp quân, người đi đầu, Human SL trong overrideSetting
     assert.equal(q.initialPlayer, 'W');
     assert.deepEqual(q.moves, [['W', 'R16']]);
     assert.equal(q.overrideSettings.rootNumSymmetriesToSample, 1);
-    assert.equal(q.overrideSettings.humanSLProfile, 'rank_10k');
+    assert.equal(q.overrideSettings.humanSLProfile, RANKS['10k'].profile);
     assert.equal(q.overrideSettings.ignorePreRootHistory, false);
     assert.equal(q.includePolicy, true);
     assert.equal(q.maxVisits, 1);
