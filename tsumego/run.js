@@ -83,6 +83,7 @@ async function main() {
             catch (e) { r = { pid: p.pid, status: 'skip', why: e.message }; }
             delete r.why;
             r.book = p.r;
+            r.sec = Math.round((Date.now() - t0) / 100) / 10;
             pending.push(r);
             stat.done++; stat[r.status] = (stat[r.status] || 0) + 1; stat.sec += (Date.now() - t0) / 1000;
             if (stat.done % 25 === 0) {

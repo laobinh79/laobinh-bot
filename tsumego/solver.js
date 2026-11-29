@@ -24,9 +24,9 @@ export const iToSgf = (i) => String.fromCharCode(97 + (i % N), 97 + Math.floor(i
 const points = (s) => { const o = []; for (let k = 0; k + 1 < s.length; k += 2) o.push(sgfToI(s.slice(k, k + 2))); return o; };
 
 export const DEFAULTS = {
-    rootVisits: 1600, nodeVisits: 500, checkVisits: 400,
+    rootVisits: 3000, nodeVisits: 1000, checkVisits: 800,
     maxDepth: 6,            // số nước tối đa của học viên trong một đường
-    maxQueries: 45,         // giới hạn số lần hỏi KataGo cho một bài
+    maxQueries: 60,         // giới hạn số lần hỏi KataGo cho một bài
     winOk: 0.6,             // sau nước của học viên, tỉ lệ thắng ≥ ngần này = nước đúng
     winSolved: 0.93,        // máy chống cự cách nào cũng không xuống dưới ngần này = bài đã ngã ngũ
     rootMustWin: 0.7        // nước tốt nhất phải thắng chắc, không thì bài không hợp với máy -> giữ đáp án sách
@@ -76,9 +76,8 @@ export async function solveProblem(problem, { analyze, humanAnalyze, opts = {} }
                 out.masses = hd.masses.map(v => Math.round(v * 1000) / 1000);
                 out.line = lineLen;
                 out.human = Math.round(hd.rating + Math.min(240, 60 * Math.max(0, lineLen - 1)));
-                const book = typeof problem.r === 'number' ? problem.r : out.human;
-                // trộn 50/50 với độ khó theo sách, nhưng không lệch quá ±4 bậc (phòng mạng người lệch có hệ thống)
-                out.rating = Math.round(book + Math.max(-400, Math.min(400, 0.5 * (out.human - book))));
+                // KHÔNG gửi độ khó cuối: máy chủ tự tính lại một lần cho cả kho từ số liệu thô (masses, line)
+                // bằng cách khớp thứ tự dễ/khó của mạng người lên thang độ khó theo sách (tránh lệch có hệ thống).
             }
         } catch { /* bỏ qua: giữ độ khó cũ */ }
     }

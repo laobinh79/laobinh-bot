@@ -92,7 +92,7 @@ await t('Dựng cây: 2 nước đầu đúng, máy chống 2 cách, học viên
     // độ khó: tìm ra nước đúng ~6k -> trộn với sách (1500)
     assert.equal(humanCalls, 9);
     assert.equal(res.human, 2200, 'ngưỡng 40% nằm giữa 10k (30%) và 6k (50%)');
-    assert.equal(res.rating, Math.round(1500 + 0.5 * (res.human - 1500)));
+    assert.equal(res.rating, null, 'độ khó cuối do máy chủ tính lại');
     assert.equal(res.masses.length, 9); assert.equal(res.line, 1);
 });
 
@@ -100,7 +100,7 @@ await t('Máy không đồng ý đáp án sách -> giữ đáp án sách (fallba
     const p2 = { ...problem, t: [{ m: iToSgf(X), r: 1 }] };
     const res = await solveProblem(p2, { analyze: (q) => { const r = fakeAnalyze(q); if (q.moves.length === 1 && q.moves[0][1] === gtp(X)) return { rootInfo: { winrate: 0.1, visits: 400 }, moveInfos: [] }; return r; }, humanAnalyze: fakeHuman });
     assert.equal(res.status, 'fallback'); assert.ok(!res.tree);
-    assert.ok(res.rating !== null, 'vẫn ước độ khó');
+    assert.ok(res.masses && res.masses.length === 9, 'vẫn đo xác suất mạng người');
 });
 
 await t('Bỏ lượt vẫn thắng -> khung không bắt được bài -> fallback', async () => {
@@ -111,13 +111,8 @@ await t('Bỏ lượt vẫn thắng -> khung không bắt được bài -> fallb
 await t('Bài sách nhiều nước / thu quan (mode diff): chỉ ước độ khó', async () => {
     let called = 0;
     const res = await solveProblem({ ...problem, mode: 'diff' }, { analyze: () => { called++; return {}; }, humanAnalyze: fakeHuman });
-    assert.equal(res.status, 'book'); assert.equal(called, 0); assert.ok(res.rating);
+    assert.equal(res.status, 'book'); assert.equal(called, 0); assert.ok(res.masses);
 });
 
-await t('Độ khó AI không lệch quá ±4 bậc so với sách', async () => {
-    const hard = (q) => ({ humanPolicy: (() => { const p = new Array(362).fill(0); p[I(5, 4)] = 1; return p; })() });   // không trình nào tìm ra
-    const res = await solveProblem({ ...problem, mode: 'diff' }, { humanAnalyze: hard });
-    assert.equal(res.human, 3800); assert.equal(res.rating, 1900);
-});
 
 console.log(`\n${passed} bài kiểm tra bộ giải đều đạt.`);

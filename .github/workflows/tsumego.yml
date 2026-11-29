@@ -78,3 +78,17 @@ jobs:
           BOT_SECRET: ${{ secrets.BOT_SECRET }}
           GH_API_TOKEN: ${{ github.token }}
         run: node tsumego/run.js --shard ${{ matrix.shard }} --of ${{ needs.plan.outputs.of }} --limit ${{ needs.plan.outputs.limit }} --minutes 330
+
+  finish:
+    name: Tính lại độ khó cả kho
+    needs: solve
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Gọi web tính lại độ khó
+        env:
+          SERVER_URL: ${{ vars.SERVER_URL || 'https://laobinh-go.laobinh79.workers.dev' }}
+          BOT_SECRET: ${{ secrets.BOT_SECRET }}
+        run: |
+          curl -s -X POST -H "x-bot-secret: $BOT_SECRET" -H "content-type: application/json" "$SERVER_URL/api/tsumego/ai/recalibrate" -d '{}'
+          echo
