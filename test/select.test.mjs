@@ -1,6 +1,6 @@
 // Kiểm thử phần chọn nước (không cần KataGo): node test/select.test.mjs
 import assert from 'node:assert/strict';
-import { genmoveQuery, analyzeQuery, chooseMove, toGtp, fromGtp, baseQuery } from '../lib/select.js';
+import { genmoveQuery, mergeGenmove, analyzeQuery, chooseMove, toGtp, fromGtp, baseQuery } from '../lib/select.js';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('✓', name); };
@@ -15,10 +15,12 @@ t('Toạ độ GTP (bỏ chữ I)', () => {
 });
 
 t('Truy vấn: chấp quân, người đi đầu, Human SL trong overrideSettings', () => {
-    const q = genmoveQuery(job({ stones: [[3, 15], [15, 3]], firstPlayer: -1, moves: [{ x: 16, y: 3, c: -1 }, { pass: true, c: 1 }] }));
+    const { human: q, main } = genmoveQuery(job({ stones: [[3, 15], [15, 3]], firstPlayer: -1, moves: [{ x: 16, y: 3, c: -1 }] }));
+    assert.equal(main, null, 'đầu ván không cần mạng chính');
     assert.deepEqual(q.initialStones, [['B', 'D4'], ['B', 'Q16']]);
     assert.equal(q.initialPlayer, 'W');
-    assert.deepEqual(q.moves, [['W', 'R16'], ['B', 'pass']]);
+    assert.deepEqual(q.moves, [['W', 'R16']]);
+    assert.equal(q.overrideSettings.rootNumSymmetriesToSample, 1);
     assert.equal(q.overrideSettings.humanSLProfile, 'rank_10k');
     assert.equal(q.overrideSettings.ignorePreRootHistory, false);
     assert.equal(q.includePolicy, true);
@@ -26,9 +28,15 @@ t('Truy vấn: chấp quân, người đi đầu, Human SL trong overrideSetting
     assert.equal(q.humanSLProfile, undefined, 'không đặt ở ngoài (KataGo sẽ bỏ qua)');
 });
 
-t('Cuối ván / đối thủ đã pass: tìm 64 lượt', () => {
-    assert.equal(genmoveQuery(job({ passCount: 1 })).maxVisits, 64);
-    assert.equal(genmoveQuery(job({ moves: new Array(120).fill({ pass: true, c: 1 }) })).maxVisits, 64);
+t('Cuối ván / đối thủ đã pass: mạng chính tìm 64 lượt, mạng người vẫn 1 lượt', () => {
+    const a = genmoveQuery(job({ passCount: 1 }));
+    assert.equal(a.main.maxVisits, 64);
+    assert.equal(a.main.overrideSettings, undefined);
+    assert.equal(a.human.maxVisits, 1);
+    assert.equal(genmoveQuery(job({ moves: new Array(120).fill({ pass: true, c: 1 }) })).main.maxVisits, 64);
+    const m = mergeGenmove({ humanPolicy: [1], rootInfo: { visits: 1 } }, { rootInfo: { visits: 64 }, moveInfos: [] });
+    assert.deepEqual(m.humanPolicy, [1]);
+    assert.equal(m.rootInfo.visits, 64);
 });
 
 t('Bốc nước theo humanPolicy, không bao giờ bốc pass', () => {

@@ -17,7 +17,7 @@ import { spawn, execSync } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { genmoveQuery, ownershipQuery, analyzeQuery, chooseMove } from './lib/select.js';
+import { genmoveQuery, mergeGenmove, ownershipQuery, analyzeQuery, chooseMove } from './lib/select.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ARGS = new Set(process.argv.slice(2));
@@ -33,11 +33,18 @@ const VERSION = 'laobinh-bot 3.0';
 
 const ENGINE = path.join(HERE, 'engine');
 const BIN = path.join(ENGINE, IS_WIN ? 'katago.exe' : 'katago');
+// Mạng chính: chọn mạng NHỎ 10 khối để chạy nhanh trên CPU (dùng cho bỏ lượt/xin thua,
+// quân chết, phân tích). Mạng người (Human SL) chỉ có bản 18 khối — chỉ tính 1 lần mỗi nước.
 const MODELS = {
-    main: { file: path.join(ENGINE, 'b18c384nbt-uec.bin.gz'), url: 'https://github.com/lightvector/KataGo/releases/download/v1.12.0/b18c384nbt-uec.bin.gz' },
-    human: { file: path.join(ENGINE, 'b18c384nbt-humanv0.bin.gz'), url: 'https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz' }
+    main: { file: path.join(ENGINE, 'main.bin.gz'), urls: [
+        'https://d3dndmfyhecmj0.cloudfront.net/g170/neuralnets/g170e-b10c128-s1141046784-d204142634.bin.gz',
+        'https://d3dndmfyhecmj0.cloudfront.net/g170/neuralnets/g170-b10c128-s197428736-d67404019.bin.gz',
+        'https://github.com/lightvector/KataGo/releases/download/v1.12.0/b18c384nbt-uec.bin.gz'
+    ] },
+    human: { file: path.join(ENGINE, 'b18c384nbt-humanv0.bin.gz'), urls: ['https://github.com/lightvector/KataGo/releases/download/v1.15.0/b18c384nbt-humanv0.bin.gz'] }
 };
-const CFG = path.join(ENGINE, 'analysis.cfg');
+const CFG_MAIN = path.join(ENGINE, 'main.cfg');
+const CFG_HUMAN = path.join(ENGINE, 'human.cfg');
 
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
@@ -88,20 +95,34 @@ async function ensureEngine(tags = [KATAGO_TAG, 'v1.16.4', 'v1.15.3']) {
         fs.rmSync(zip, { force: true });
     }
     for (const [name, m] of Object.entries(MODELS)) {
-        if (!fs.existsSync(m.file) || fs.statSync(m.file).size < 10e6) {
-            log(`⬇️  Đang tải mạng nơ-ron ${name}…`);
-            await download(m.url, m.file);
+        if (fs.existsSync(m.file) && fs.statSync(m.file).size > 2e6) continue;
+        let ok = false;
+        for (const url of m.urls) {
+            try {
+                log(`⬇️  Đang tải mạng nơ-ron ${name}: ${url.split('/').pop()}`);
+                await download(url, m.file);
+                if (fs.statSync(m.file).size > 2e6) { ok = true; break; }
+            } catch (e) { log('   (không tải được, thử nguồn khác) ' + e.message); }
         }
+        if (!ok) throw new Error('Không tải được mạng nơ-ron ' + name);
     }
     const cpus = os.cpus().length;
     const threads = Math.max(1, Math.floor(cpus / 2));
-    fs.writeFileSync(CFG, [
-        'logAllRequests = false', 'logAllResponses = false', 'logSearchInfo = false', 'logErrorsAndWarnings = true',
-        'reportAnalysisWinratesAs = BLACK',
+    const common = ['logAllRequests = false', 'logAllResponses = false', 'logSearchInfo = false', 'logErrorsAndWarnings = true',
+        'reportAnalysisWinratesAs = BLACK', 'nnRandomize = true', 'nnMutexPoolSizePowerOfTwo = 14'];
+    // KataGo 1: mạng chính nhỏ — quân chết, phân tích ván, bỏ lượt/xin thua
+    fs.writeFileSync(CFG_MAIN, [...common,
         'numAnalysisThreads = 2',                       // 2 bàn được xử lý song song
         `numSearchThreadsPerAnalysisThread = ${threads}`,
         `nnMaxBatchSize = ${Math.max(4, threads * 2)}`,
-        'nnCacheSizePowerOfTwo = 20', 'nnMutexPoolSizePowerOfTwo = 14', 'nnRandomize = true',
+        'nnCacheSizePowerOfTwo = 20'
+    ].join('\n') + '\n');
+    // KataGo 2: kèm mạng người — mỗi nước chỉ tính 1 lần để biết người ở trình đó hay đi đâu
+    fs.writeFileSync(CFG_HUMAN, [...common,
+        'numAnalysisThreads = 2',
+        'numSearchThreadsPerAnalysisThread = 1',
+        'nnMaxBatchSize = 4',
+        'nnCacheSizePowerOfTwo = 18',
         'humanSLProfile = rank_10k'
     ].join('\n') + '\n');
     return { cpus, threads };
@@ -120,13 +141,13 @@ function findFile(dir, name) {
 // 2. CHẠY KATAGO (chế độ analysis, giao tiếp JSON từng dòng)
 // =============================================================================
 class KataGo {
-    constructor() { this.handlers = new Map(); this.seq = 0; this.ready = false; }
+    constructor(name, args) { this.name = name; this.args = args; this.handlers = new Map(); this.seq = 0; this.ready = false; }
 
     start() {
         return new Promise((resolve, reject) => {
             const env = { ...process.env };
             if (!IS_WIN) env.LD_LIBRARY_PATH = ENGINE + (env.LD_LIBRARY_PATH ? ':' + env.LD_LIBRARY_PATH : '');
-            this.p = spawn(BIN, ['analysis', '-config', CFG, '-model', MODELS.main.file, '-human-model', MODELS.human.file], { cwd: ENGINE, env });
+            this.p = spawn(BIN, ['analysis', ...this.args], { cwd: ENGINE, env });
             let buf = '', errBuf = '';
             this.p.stdout.on('data', (d) => {
                 buf += d.toString();
@@ -143,7 +164,7 @@ class KataGo {
             this.p.stderr.on('data', (d) => {
                 const s = d.toString();
                 errBuf = (errBuf + s).slice(-4000);
-                if (!this.ready) for (const line of s.split('\n')) if (line.trim()) console.log('   [KataGo] ' + line.trim().slice(0, 200));
+                if (!this.ready) for (const line of s.split('\n')) if (line.trim()) console.log(`   [KataGo ${this.name}] ` + line.trim().slice(0, 200));
                 if (this.ready) clearTimeout(startTimer);
                 if (!this.ready && s.includes('Started, ready to begin handling requests')) { this.ready = true; resolve(); }
             });
@@ -173,7 +194,7 @@ class KataGo {
     ask(q, timeoutMs = 60000) {
         return new Promise((resolve, reject) => {
             let id;
-            const t = setTimeout(() => { this.done(id); reject(new Error('KataGo trả lời quá lâu')); }, timeoutMs);
+            const t = setTimeout(() => { this.done(id); reject(new Error(`KataGo ${this.name} trả lời quá lâu (> ${timeoutMs / 1000}s)`)); }, timeoutMs);
             id = this.query(q, (m) => {
                 if (m.error) { clearTimeout(t); this.done(id); reject(new Error(m.error)); return; }
                 if (m.isDuringSearch) return;
@@ -189,14 +210,16 @@ class KataGo {
 async function runJob(kg, job, report) {
     if (job.kind === 'genmove') {
         const t0 = Date.now();
-        const res = await kg.ask(genmoveQuery(job), 60000);
+        const q = genmoveQuery(job);
+        const [hRes, mRes] = await Promise.all([kg.human.ask(q.human, 60000), q.main ? kg.main.ask(q.main, 60000) : null]);
+        const res = mergeGenmove(hRes, mRes);
         const decision = chooseMove(job, res);
         const ri = res.rootInfo || {};
         log(`🤖 ${job.roomId} [${job.rank}] nước ${job.moves.length + 1}: ${decision.resign ? 'xin thua' : decision.pass ? 'bỏ lượt' : `(${decision.x},${decision.y})`} · ${Date.now() - t0}ms · Đen ${(ri.winrate * 100 || 0).toFixed(0)}%`);
         return { decision };
     }
     if (job.kind === 'ownership') {
-        const res = await kg.ask(ownershipQuery(job), 90000);
+        const res = await kg.main.ask(ownershipQuery(job), 90000);
         return { ownership: (res.ownership || []).map(v => Math.round(v * 100) / 100) };
     }
     if (job.kind === 'analyze') {
@@ -206,15 +229,15 @@ async function runJob(kg, job, report) {
         const t0 = Date.now();
         return await new Promise((resolve, reject) => {
             let got = 0, lastReport = 0;
-            const id = kg.query(q, (m) => {
-                if (m.error) { kg.done(id); reject(new Error(m.error)); return; }
+            const id = kg.main.query(q, (m) => {
+                if (m.error) { kg.main.done(id); reject(new Error(m.error)); return; }
                 if (m.isDuringSearch || typeof m.turnNumber !== 'number') return;
                 const ri = m.rootInfo || {};
                 if (winrate[m.turnNumber] === null) got++;
                 winrate[m.turnNumber] = ri.winrate ?? 0.5;
                 score[m.turnNumber] = ri.scoreLead ?? 0;
                 if (got === total) {
-                    kg.done(id);
+                    kg.main.done(id);
                     log(`📈 ${job.roomId}: phân tích ${total} thế cờ trong ${((Date.now() - t0) / 1000).toFixed(0)} giây`);
                     resolve({ winrate, score, visits: q.maxVisits });
                 } else if (Date.now() - lastReport > 3000) {
@@ -299,6 +322,9 @@ async function selftest(kg) {
     const pts = [[15, 3], [3, 15], [3, 3], [15, 15], [16, 5], [2, 13], [5, 2], [13, 16], [9, 9], [9, 3]];
     pts.forEach(([x, y], k) => moves.push({ x, y, c: k % 2 ? -1 : 1 }));
     let t0 = Date.now();
+    const late = await runJob(kg, { ...empty19, moves, passCount: 1, kind: 'genmove', roomId: 'test', rank: '3k' }, () => { });
+    log(`✓ genmove cuối ván (có tìm 64 lượt): ${JSON.stringify(late.decision)} trong ${Date.now() - t0}ms`);
+    t0 = Date.now();
     const own = await runJob(kg, { ...empty19, moves, kind: 'ownership', roomId: 'test' }, () => { });
     log(`✓ ownership: ${own.ownership.length} giá trị trong ${Date.now() - t0}ms`);
     t0 = Date.now();
@@ -312,19 +338,24 @@ async function main() {
     log(`${VERSION} · ${IS_CLOUD ? 'GitHub Actions' : 'máy cá nhân'} · ${os.cpus().length} nhân CPU`);
     if (!SELFTEST && !BOT_SECRET) { log('❌ Thiếu BOT_SECRET (đặt trong GitHub → Settings → Secrets → Actions).'); process.exit(1); }
     let info = await ensureEngine();
-    let kg = new KataGo();
+    const makeEngines = () => ({
+        main: new KataGo('chính', ['-config', CFG_MAIN, '-model', MODELS.main.file]),
+        human: new KataGo('người', ['-config', CFG_HUMAN, '-model', MODELS.main.file, '-human-model', MODELS.human.file])
+    });
+    let kg = makeEngines();
     log('🚀 Đang nạp mạng nơ-ron vào bộ nhớ…');
-    try { await kg.start(); }
+    try { await Promise.all([kg.main.start(), kg.human.start()]); }
     catch (e) {
         // Bản KataGo mới không chạy được trên máy này => thử bản cũ ổn định
         log('⚠️ ' + e.message);
+        for (const k of Object.values(kg)) { try { k.p.kill(); } catch { } }
         log('↩️  Thử lại với KataGo v1.15.3…');
         for (const f of fs.readdirSync(ENGINE)) if (!f.endsWith('.bin.gz')) fs.rmSync(path.join(ENGINE, f), { force: true, recursive: true });
         info = await ensureEngine(['v1.15.3']);
-        kg = new KataGo();
-        await kg.start();
+        kg = makeEngines();
+        await Promise.all([kg.main.start(), kg.human.start()]);
     }
-    log(`✅ KataGo sẵn sàng (${info.threads} luồng × 2 bàn song song)`);
+    log(`✅ KataGo sẵn sàng (mạng chính ${info.threads} luồng × 2 bàn, mạng người 1 luồng × 2 bàn)`);
     if (SELFTEST) { await selftest(kg); process.exit(0); }
     connect(kg, info);
 }

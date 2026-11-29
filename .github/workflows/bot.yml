@@ -35,7 +35,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: engine
-          key: katago-${{ runner.os }}-v1.18.1-b18uec-human-v1
+          key: katago-${{ runner.os }}-v1.18.1-b10-human-v2
 
       - name: Thư viện cho KataGo
         run: |

@@ -25,6 +25,10 @@ Cần cài Node 22 trở lên. Mở file `chay_tren_laptop.bat` rồi nhập `BO
 
 ## Kỹ thuật
 
-- `bot.js`: tải KataGo (bản Eigen AVX2) cùng 2 mạng nơ-ron, rồi chạy `katago analysis -model b18c384nbt-uec -human-model b18c384nbt-humanv0`. Trạm nối vào web bằng WebSocket và tự nối lại khi mất mạng.
+- `bot.js`: tải KataGo (bản Eigen AVX2) cùng 2 mạng nơ-ron rồi chạy 2 tiến trình KataGo:
+  - **mạng chính** nhỏ 10 khối (g170e-b10c128): tính quân chết, phân tích ván, quyết định bỏ lượt / xin thua — chạy nhanh trên CPU;
+  - **mạng người** b18c384nbt-humanv0: mỗi nước chỉ tính 1 lần để biết người ở trình độ đó hay đi đâu.
+
+  Trạm nối vào web bằng WebSocket và tự nối lại khi mất mạng.
 - `lib/select.js`: cách chọn nước. `humanSLProfile` và `ignorePreRootHistory=false` được đặt trong `overrideSettings`. Bot không bao giờ tự bốc nước "pass". Bot chỉ bỏ lượt khi nước tốt nhất là pass sau ít nhất 50 lượt tìm, và đối thủ đã pass hoặc ván đã muộn. Bot xin thua khi tỉ lệ thắng dưới 3% và thua nhiều mục.
 - `npm test`: kiểm thử phần chọn nước, không cần KataGo.
