@@ -1,0 +1,3 @@
+limit=15
+shards=2
+# chạy thí điểm
