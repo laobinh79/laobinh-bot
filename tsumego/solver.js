@@ -23,7 +23,7 @@ export const sgfToI = (s) => (s.charCodeAt(1) - 97) * N + (s.charCodeAt(0) - 97)
 export const iToSgf = (i) => String.fromCharCode(97 + (i % N), 97 + Math.floor(i / N));
 const points = (s) => { const o = []; for (let k = 0; k + 1 < s.length; k += 2) o.push(sgfToI(s.slice(k, k + 2))); return o; };
 
-export const SOLVER_VERSION = 2;
+export const SOLVER_VERSION = 3;
 export const DEFAULTS = {
     rootVisits: 3000, nodeVisits: 800, checkVisits: 500,
     maxDepth: 6,            // số nước tối đa của học viên trong một đường
@@ -65,7 +65,7 @@ export async function solveProblem(problem, { analyze, humanAnalyze, opts = {} }
             out.nodes = r.queries;
             if (r.tree) { tree = r.tree; firstMoves = r.firstMoves; lineLen = r.lineLen; out.status = 'ok'; }
             else { out.status = 'fallback'; out.why = r.why; }
-        } catch (e) { out.status = 'fallback'; out.why = 'lỗi: ' + e.message; }
+        } catch (e) { out.status = 'fallback'; out.why = 'error'; }
     } else out.status = problem.mode === 'tree' ? 'fallback' : 'book';
     if (tree) out.tree = tree;
 
@@ -91,8 +91,11 @@ async function buildTree({ pl, B, W, frame, book, analyze, O }) {
         ...B.map(i => ['B', gtp(i)]), ...W.map(i => ['W', gtp(i)]),
         ...frame.black.map(i => ['B', gtp(i)]), ...frame.white.map(i => ['W', gtp(i)])
     ];
-    const allowed = [...frame.region.map(gtp), 'pass'];
-    const inRegion = new Set(frame.region);
+    // Vùng ĐƯỢC ĐI: quanh các quân đề (và đáp án sách) thêm 1 đường, sát mép thì kéo ra mép.
+    // Hẹp hơn vùng khung => máy không chạy ra chỗ trống xa quân cờ (chỉ có ý nghĩa với khung, không phải với bài).
+    const zone = localZone([...B, ...W, ...book], frame.region);
+    const allowed = [...zone.map(gtp), 'pass'];
+    const inRegion = new Set(zone);
     let queries = 0;
     const cache = new Map();
     const toP = (w) => pl === 1 ? w : 1 - w;          // tỉ lệ thắng theo góc nhìn học viên
@@ -142,11 +145,11 @@ async function buildTree({ pl, B, W, frame, book, analyze, O }) {
     const cand = root.infos.filter(m => !m.pass && inRegion.has(m.i));
     const minV = Math.max(10, 0.015 * root.total);
     const best = Math.max(0, ...cand.filter(m => m.visits >= minV).map(m => m.wp));
-    if (best < O.rootMustWin) return { why: 'máy không thấy cách thắng chắc (có thể là cướp)', queries };
+    if (best < O.rootMustWin) return { why: 'notwin', queries };
 
     // ------------------------------------------------------------ 2. bài có "nhạy" không: nếu bỏ lượt vẫn thắng thì khung không bắt được bài
     const passed = await ask([[pl, -1]], O.checkVisits);
-    if (passed.wp > 0.45) return { why: 'bỏ lượt vẫn thắng — khung không phù hợp', queries };
+    if (passed.wp > 0.45) return { why: 'insensitive', queries };
 
     // ------------------------------------------------------------ 3. các nước đầu đúng
     const good = (wp) => wp >= O.winOk && wp >= best - 0.3;
@@ -159,10 +162,10 @@ async function buildTree({ pl, B, W, frame, book, analyze, O }) {
         const r = await tryAsk([[pl, i]], O.checkVisits);
         if (r && good(r.wp)) correct.set(i, { i, wp: r.wp, visits: r.total, prior: 0, pv: [i, ...(r.infos[0] ? r.infos[0].pv : [])] });
     }
-    if (book.length && !book.some(i => correct.has(i))) return { why: 'máy không đồng ý với đáp án sách', queries };
+    if (book.length && !book.some(i => correct.has(i))) return { why: 'disagree', queries };
     const firsts = [...correct.values()].filter(m => legalPlain([], m.i, pl) && consistent([[pl, m.i]]))
         .sort((a, b) => b.wp - a.wp || b.visits - a.visits).slice(0, 5);
-    if (!firsts.length) return { why: 'không có nước đúng hợp lệ', queries };
+    if (!firsts.length) return { why: 'nolegal', queries };
 
     // ------------------------------------------------------------ 4. nước học viên + máy chống cự (đệ quy)
     // Sau nước đúng của học viên: máy chống cự bằng các nước ĐE DOẠ THẬT (học viên bỏ lượt thì thua).
@@ -227,6 +230,16 @@ async function buildTree({ pl, B, W, frame, book, analyze, O }) {
     const dfs = (nodes, d) => { for (const n of nodes) { if (n.r === 1) lineLen = Math.min(lineLen, d); else if (n.r !== 0 && n.n) for (const k of n.n) { if (k.r === 1) lineLen = Math.min(lineLen, d); else if (k.n) dfs(k.n, d + 1); } } };
     dfs(tree, 1);
     return { tree, firstMoves: firsts.map(m => m.i), lineLen: lineLen === 99 ? 1 : lineLen, queries };
+}
+
+/** Vùng quanh các điểm cho trước thêm `pad` đường (cách mép ≤ 2 đường thì kéo ra mép), giao với vùng khung. */
+export function localZone(points, region, pad = 1) {
+    let x0 = N, y0 = N, x1 = -1, y1 = -1;
+    for (const i of points) { const x = i % N, y = Math.floor(i / N); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
+    if (x0 <= 2) x0 = 0; if (y0 <= 2) y0 = 0; if (x1 >= N - 3) x1 = N - 1; if (y1 >= N - 3) y1 = N - 1;
+    const inZ = (i) => { const x = i % N, y = Math.floor(i / N); return x >= x0 && x <= x1 && y >= y0 && y <= y1; };
+    return region.filter(inZ);
 }
 
 // =============================================================================

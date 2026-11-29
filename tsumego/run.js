@@ -81,7 +81,6 @@ async function main() {
             let r;
             try { r = await solveProblem(p, { analyze, humanAnalyze }); }
             catch (e) { r = { pid: p.pid, status: 'skip', why: e.message }; }
-            delete r.why;
             r.book = p.r;
             r.sec = Math.round((Date.now() - t0) / 100) / 10;
             pending.push(r);

@@ -1,7 +1,7 @@
 // Kiểm thử khung tsumego và bộ dựng cây đáp án (KataGo giả theo kịch bản).
 import assert from 'node:assert/strict';
 import { tsumegoFrame } from '../tsumego/frame.js';
-import { solveProblem, gtp, fromGtp, sgfToI, iToSgf } from '../tsumego/solver.js';
+import { solveProblem, gtp, fromGtp, sgfToI, iToSgf, localZone } from '../tsumego/solver.js';
 import { Board } from '../lib/go-rules.js';
 
 let passed = 0;
@@ -33,6 +33,14 @@ await t('Khung: không đè quân đề, bên công đoán đúng, mọi nhóm k
         }
         assert.ok(libs.size >= 2, 'nhóm khung phải có ≥ 2 mắt');
     }
+});
+
+await t('Vùng được đi: quanh quân đề thêm 1 đường, không ra khoảng trống xa', () => {
+    const fr = tsumegoFrame({ black: B, white: W });
+    const z = new Set(localZone([...B, ...W], fr.region));
+    assert.ok(z.has(I(0, 0)) && z.has(I(5, 4)), 'gồm góc và 1 đường quanh quân');
+    assert.ok(!z.has(I(6, 6)) && !z.has(I(0, 6)), 'không gồm chỗ trống cách quân ≥ 2 đường');
+    assert.ok([...z].every(i => fr.region.includes(i)));
 });
 
 await t('Toạ độ GTP/SGF hai chiều', () => {
