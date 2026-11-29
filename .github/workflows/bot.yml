@@ -1,0 +1,50 @@
+# Chạy trạm AI Kỳ Binh trên máy chủ miễn phí của GitHub (repo public: 4 nhân CPU, không giới hạn phút).
+# Web Lão Binh tự gọi workflow này khi có người bấm "⚡ Gọi AI". Có thể bấm tay ở tab Actions.
+name: AI Ky Binh
+
+on:
+  workflow_dispatch:
+    inputs:
+      selftest:
+        description: 'Chỉ tự kiểm tra KataGo (không nối vào web)'
+        type: boolean
+        default: false
+
+# Không bao giờ chạy 2 trạm cùng lúc
+concurrency:
+  group: ai-ky-binh
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Giữ KataGo + mạng nơ-ron (~200MB) giữa các lần chạy => khởi động nhanh
+      - name: Cache KataGo
+        uses: actions/cache@v4
+        with:
+          path: engine
+          key: katago-${{ runner.os }}-v1.18.1-b18uec-human-v1
+
+      - name: Thư viện cho KataGo
+        run: |
+          if ! ldconfig -p | grep -q 'libzip.so.4'; then
+            sudo apt-get install -y -qq libzip4t64 >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq libzip4t64)
+          fi
+
+      - name: Chạy AI Kỳ Binh
+        run: node bot.js ${{ inputs.selftest && '--selftest' || '' }}
+        env:
+          SERVER_URL: ${{ vars.SERVER_URL || 'https://laobinh-go.laobinh79.workers.dev' }}
+          BOT_SECRET: ${{ secrets.BOT_SECRET }}
+          GH_API_TOKEN: ${{ github.token }}
