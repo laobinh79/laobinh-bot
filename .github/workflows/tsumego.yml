@@ -1,0 +1,80 @@
+name: AI dựng đáp án bài tập
+
+# Chạy được bằng 2 cách:
+#  - Trang Quản trị của web (nút "Chạy AI phân tích kho đề") gọi workflow_dispatch.
+#  - Đẩy file tsumego/trigger.txt (dòng "limit=…" và "shards=…").
+# Mỗi máy làm một phần kho đề; bài đã xong sẽ không bị giao lại => chạy lại là làm tiếp.
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Số bài tối đa mỗi máy (0 = làm hết)'
+        default: '0'
+      shards:
+        description: 'Số máy chạy song song (1–20)'
+        default: '20'
+  push:
+    branches: [main]
+    paths: ['tsumego/trigger.txt']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-tsumego
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Chia việc
+    runs-on: ubuntu-24.04
+    outputs:
+      shards: ${{ steps.p.outputs.shards }}
+      of: ${{ steps.p.outputs.of }}
+      limit: ${{ steps.p.outputs.limit }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: p
+        run: |
+          LIMIT="${{ inputs.limit }}"; SHARDS="${{ inputs.shards }}"
+          if [ -z "$SHARDS" ] && [ -f tsumego/trigger.txt ]; then
+            LIMIT=$(grep -oP '^limit=\K\d+' tsumego/trigger.txt || echo 0)
+            SHARDS=$(grep -oP '^shards=\K\d+' tsumego/trigger.txt || echo 20)
+          fi
+          LIMIT=${LIMIT:-0}; SHARDS=${SHARDS:-20}
+          [ "$SHARDS" -lt 1 ] && SHARDS=1; [ "$SHARDS" -gt 20 ] && SHARDS=20
+          echo "limit=$LIMIT" >> "$GITHUB_OUTPUT"
+          echo "of=$SHARDS" >> "$GITHUB_OUTPUT"
+          echo "shards=$(seq -s, 0 $((SHARDS-1)) | sed 's/^/[/;s/$/]/')" >> "$GITHUB_OUTPUT"
+          echo "Chạy $SHARDS máy, tối đa $LIMIT bài mỗi máy (0 = hết)"
+
+  solve:
+    name: Phần ${{ matrix.shard }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Cache KataGo
+        uses: actions/cache@v4
+        with:
+          path: engine
+          key: katago-${{ runner.os }}-tsumego-v1
+          restore-keys: |
+            katago-${{ runner.os }}-
+      - name: Cài thư viện cho KataGo
+        run: sudo apt-get install -y -qq libzip4t64 >/dev/null 2>&1 || sudo apt-get install -y -qq libzip4 >/dev/null 2>&1 || true
+      - name: Dựng đáp án
+        env:
+          SERVER_URL: ${{ vars.SERVER_URL || 'https://laobinh-go.laobinh79.workers.dev' }}
+          BOT_SECRET: ${{ secrets.BOT_SECRET }}
+          GH_API_TOKEN: ${{ github.token }}
+        run: node tsumego/run.js --shard ${{ matrix.shard }} --of ${{ needs.plan.outputs.of }} --limit ${{ needs.plan.outputs.limit }} --minutes 330

@@ -33,3 +33,18 @@ Cần cài Node 22 trở lên. Mở file `chay_tren_laptop.bat` rồi nhập `BO
   Trạm nối vào web bằng WebSocket và tự nối lại khi mất mạng.
 - `lib/select.js`: cách chọn nước. `humanSLProfile` và `ignorePreRootHistory=false` được đặt trong `overrideSettings`. Bot không bao giờ tự bốc nước "pass". Bot chỉ bỏ lượt khi nước tốt nhất là pass sau ít nhất 50 lượt tìm, và đối thủ đã pass hoặc ván đã muộn. Bot xin thua khi tỉ lệ thắng dưới 3% và thua nhiều mục.
 - `npm test`: kiểm thử phần chọn nước, không cần KataGo.
+
+## AI dựng đáp án bài tập (workflow "AI dựng đáp án bài tập")
+
+`tsumego/run.js` lấy danh sách bài từ web (cần `BOT_SECRET`), dùng KataGo (mạng lionffen, nhanh trên CPU) để:
+
+- đặt **khung tsumego** quanh vùng bài (`tsumego/frame.js`, theo ý tưởng Lizgoban/KaTrain) để tỉ lệ thắng phản ánh đúng sống/chết;
+- dựng **cây đáp án** (`tsumego/solver.js`): mọi nước đầu máy xác nhận là đúng, máy chống cự 1–2 cách mạnh nhất,
+  học viên đáp tiếp tới khi bài ngã ngũ; các nước sai hay gặp kèm nước bẻ;
+- ước **độ khó** bằng mạng người (Human SL) ở 9 trình từ 20k tới 9d, trộn với độ khó theo sách (lệch tối đa ±4 bậc).
+
+Bài sách đã có đường đi đầy đủ và bài thu quan giữ nguyên đáp án sách (chỉ ước độ khó). Bài máy không xác nhận được
+(cướp, khung không phù hợp, máy không đồng ý với sách) cũng giữ đáp án sách.
+
+Chạy: bấm nút trong trang Quản trị → Bài tập, hoặc đẩy `tsumego/trigger.txt` (`limit=…`, `shards=…`).
+20 máy chạy song song, mỗi máy tối đa 5,5 giờ; bài đã xong không làm lại. Log chỉ in số liệu tổng, không in nội dung đề.

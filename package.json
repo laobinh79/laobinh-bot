@@ -3,10 +3,12 @@
   "private": true,
   "type": "module",
   "description": "Trạm AI Kỳ Binh (KataGo) cho web Lão Binh · Lớp Cờ Vây",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node bot.js",
     "selftest": "node bot.js --selftest",
-    "test": "node test/select.test.mjs"
+    "test": "node test/select.test.mjs && node test/tsumego.test.mjs"
   }
 }
