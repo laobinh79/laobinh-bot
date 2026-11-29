@@ -15,7 +15,7 @@ Repo này **không chứa mật khẩu nào**. Mã nối vào web (`BOT_SECRET`)
 1. Vào **Settings → Secrets and variables → Actions → New repository secret**:
    - Name: `BOT_SECRET`
    - Value: đúng chuỗi đã đặt trong Cloudflare.
-2. Kiểm tra KataGo chạy được: vào tab **Actions**, chọn **AI Ky Binh**, bấm **Run workflow**, tích ô **selftest**, rồi bấm **Run**. Khoảng 2–4 phút sau sẽ có dòng `✅ TỰ KIỂM TRA THÀNH CÔNG`.
+2. Kiểm tra KataGo chạy được: vào tab **Actions**, chọn **AI Kỳ Binh**, bấm **Run workflow**, tích ô **selftest**, rồi bấm **Run**. Khoảng 2–4 phút sau sẽ có dòng `✅ TỰ KIỂM TRA THÀNH CÔNG`.
 
 Từ đó, mỗi khi học viên bấm **⚡ Gọi AI** trên web, workflow tự chạy. Sau khoảng 1 phút AI sẵn sàng. Không ai dùng trong 20 phút thì AI tự nghỉ.
 

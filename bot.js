@@ -52,20 +52,20 @@ async function download(url, file, headers = {}) {
     fs.renameSync(tmp, file);
 }
 
-async function ensureEngine() {
+async function ensureEngine(tags = [KATAGO_TAG, 'v1.16.4', 'v1.15.3']) {
     fs.mkdirSync(ENGINE, { recursive: true });
     if (!fs.existsSync(BIN)) {
         const want = IS_WIN ? 'windows-x64' : 'linux-x64';
         const ghHeaders = { 'Accept': 'application/vnd.github+json', ...(process.env.GH_API_TOKEN ? { Authorization: 'Bearer ' + process.env.GH_API_TOKEN } : {}) };
         let asset = null;
-        for (const tag of [KATAGO_TAG, 'v1.16.4', 'v1.15.3']) {
+        for (const tag of tags) {
             try {
                 const r = await fetch(`https://api.github.com/repos/lightvector/KataGo/releases/tags/${tag}`, { headers: { 'User-Agent': 'laobinh-bot', ...ghHeaders } });
                 if (!r.ok) continue;
                 const rel = await r.json();
                 const zips = (rel.assets || []).filter(a => a.name.endsWith('.zip') && a.name.includes(want));
                 asset = zips.find(a => a.name.includes('eigenavx2')) || zips.find(a => a.name.includes('eigen'));
-                if (asset) { log(`KataGo ${tag}: ${asset.name}`); break; }
+                if (asset) { log(`KataGo ${tag}: ${asset.name}`); fs.writeFileSync(path.join(ENGINE, 'version.txt'), tag); break; }
             } catch { }
         }
         if (!asset) throw new Error('Không tìm thấy bản KataGo phù hợp trên GitHub.');
@@ -139,9 +139,12 @@ class KataGo {
                     if (h) h(msg);
                 }
             });
+            const startTimer = setTimeout(() => { if (!this.ready) { try { this.p.kill(); } catch { } reject(new Error('KataGo khởi động quá 5 phút.\n' + errBuf)); } }, 5 * 60000);
             this.p.stderr.on('data', (d) => {
                 const s = d.toString();
                 errBuf = (errBuf + s).slice(-4000);
+                if (!this.ready) for (const line of s.split('\n')) if (line.trim()) console.log('   [KataGo] ' + line.trim().slice(0, 200));
+                if (this.ready) clearTimeout(startTimer);
                 if (!this.ready && s.includes('Started, ready to begin handling requests')) { this.ready = true; resolve(); }
             });
             this.p.on('exit', (code) => {
@@ -308,10 +311,19 @@ async function selftest(kg) {
 async function main() {
     log(`${VERSION} · ${IS_CLOUD ? 'GitHub Actions' : 'máy cá nhân'} · ${os.cpus().length} nhân CPU`);
     if (!SELFTEST && !BOT_SECRET) { log('❌ Thiếu BOT_SECRET (đặt trong GitHub → Settings → Secrets → Actions).'); process.exit(1); }
-    const info = await ensureEngine();
-    const kg = new KataGo();
+    let info = await ensureEngine();
+    let kg = new KataGo();
     log('🚀 Đang nạp mạng nơ-ron vào bộ nhớ…');
-    await kg.start();
+    try { await kg.start(); }
+    catch (e) {
+        // Bản KataGo mới không chạy được trên máy này => thử bản cũ ổn định
+        log('⚠️ ' + e.message);
+        log('↩️  Thử lại với KataGo v1.15.3…');
+        for (const f of fs.readdirSync(ENGINE)) if (!f.endsWith('.bin.gz')) fs.rmSync(path.join(ENGINE, f), { force: true, recursive: true });
+        info = await ensureEngine(['v1.15.3']);
+        kg = new KataGo();
+        await kg.start();
+    }
     log(`✅ KataGo sẵn sàng (${info.threads} luồng × 2 bàn song song)`);
     if (SELFTEST) { await selftest(kg); process.exit(0); }
     connect(kg, info);

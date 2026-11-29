@@ -1,6 +1,6 @@
 # Chạy trạm AI Kỳ Binh trên máy chủ miễn phí của GitHub (repo public: 4 nhân CPU, không giới hạn phút).
 # Web Lão Binh tự gọi workflow này khi có người bấm "⚡ Gọi AI". Có thể bấm tay ở tab Actions.
-name: AI Ky Binh
+name: AI Kỳ Binh
 
 on:
   workflow_dispatch:
@@ -19,13 +19,14 @@ permissions:
   contents: read
 
 jobs:
-  run:
+  chay:
+    name: Chạy AI Kỳ Binh
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
 
