@@ -11,8 +11,8 @@ on:
         description: 'Số bài tối đa mỗi máy (0 = làm hết)'
         default: '0'
       shards:
-        description: 'Số máy chạy song song (1–20)'
-        default: '20'
+        description: 'Số máy chạy song song (1–16; chừa máy cho trạm AI đánh cờ)'
+        default: '16'
       net:
         description: 'Mạng AI: fast (nhỏ, chạy cả kho) hoặc big (lớn, chạy lại bài chưa xác nhận được)'
         default: 'fast'
@@ -55,7 +55,8 @@ jobs:
           [ "$NET" != "big" ] && NET=fast
           echo "net=$NET" >> "$GITHUB_OUTPUT"
           echo "round=$ROUND" >> "$GITHUB_OUTPUT"
-          [ "$SHARDS" -lt 1 ] && SHARDS=1; [ "$SHARDS" -gt 20 ] && SHARDS=20
+          # Gói miễn phí chỉ cho 20 máy chạy cùng lúc: tối đa 16 máy để trạm "AI Kỳ Binh" luôn có máy, không phải chờ
+          [ "$SHARDS" -lt 1 ] && SHARDS=1; [ "$SHARDS" -gt 16 ] && SHARDS=16
           echo "limit=$LIMIT" >> "$GITHUB_OUTPUT"
           echo "of=$SHARDS" >> "$GITHUB_OUTPUT"
           echo "shards=$(seq -s, 0 $((SHARDS-1)) | sed 's/^/[/;s/$/]/')" >> "$GITHUB_OUTPUT"
@@ -68,7 +69,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: 16
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
@@ -110,7 +111,7 @@ jobs:
         run: |
           curl -s -X POST -H "x-bot-secret: $BOT_SECRET" -H "content-type: application/json" "$SERVER_URL/api/tsumego/ai/recalibrate" -d '{}'
           echo
-          V=3; Q=""; [ "$NET" = "big" ] && V=4 && Q="&net=big"
+          V=3; Q=""; [ "$NET" = "big" ] && V=5 && Q="&net=big"
           LEFT=$(curl -s -H "x-bot-secret: $BOT_SECRET" "$SERVER_URL/api/tsumego/ai/jobs?v=$V$Q&shard=0&of=1&limit=1" | jq -r '.remaining // 0')
           echo "Còn $LEFT bài chưa làm (lượt $ROUND, mạng $NET)"
           if [ "$LIMIT" = "0" ] && [ "$LEFT" -gt 0 ] && [ "$ROUND" -lt 6 ]; then

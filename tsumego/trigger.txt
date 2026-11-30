@@ -1,4 +1,4 @@
 limit=0
-shards=20
+shards=16
 net=big
-# chạy lại bằng mạng lớn b18 các bài mạng nhỏ chưa xác nhận được (tự chạy tiếp tới khi xong)
+# chạy lại mạng lớn (v5) bằng 16 máy, chừa máy cho trạm AI đánh cờ

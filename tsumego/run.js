@@ -14,7 +14,7 @@ const arg = (name, def) => { const k = process.argv.indexOf('--' + name); return
 const SHARD = +arg('shard', 0), OF = +arg('of', 1), LIMIT = +arg('limit', 0), MINUTES = +arg('minutes', 330);
 // --net big: mạng lớn b18 (mạnh hơn, chậm hơn ~10 lần) chạy lại các bài mạng nhỏ chưa xác nhận được
 const BIG = arg('net', 'fast') === 'big';
-const VERSION = BIG ? 4 : SOLVER_VERSION;
+const VERSION = BIG ? 5 : SOLVER_VERSION;
 const OPTS = BIG ? { rootVisits: 800, nodeVisits: 250, checkVisits: 200, maxQueries: 45 } : {};
 const SERVER = (process.env.SERVER_URL || 'https://laobinh-go.laobinh79.workers.dev').replace(/\/+$/, '');
 const SECRET = process.env.BOT_SECRET || '';
