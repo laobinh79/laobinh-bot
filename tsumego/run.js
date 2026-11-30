@@ -12,6 +12,10 @@ import { solveProblem, SOLVER_VERSION } from './solver.js';
 
 const arg = (name, def) => { const k = process.argv.indexOf('--' + name); return k > 0 ? process.argv[k + 1] : def; };
 const SHARD = +arg('shard', 0), OF = +arg('of', 1), LIMIT = +arg('limit', 0), MINUTES = +arg('minutes', 330);
+// --net big: mạng lớn b18 (mạnh hơn, chậm hơn ~10 lần) chạy lại các bài mạng nhỏ chưa xác nhận được
+const BIG = arg('net', 'fast') === 'big';
+const VERSION = BIG ? 4 : SOLVER_VERSION;
+const OPTS = BIG ? { rootVisits: 800, nodeVisits: 250, checkVisits: 200, maxQueries: 45 } : {};
 const SERVER = (process.env.SERVER_URL || 'https://laobinh-go.laobinh79.workers.dev').replace(/\/+$/, '');
 const SECRET = process.env.BOT_SECRET || '';
 const CONCURRENCY = 2;
@@ -38,14 +42,15 @@ async function http(p, body) {
 
 async function main() {
     if (!SECRET) { log('❌ Thiếu BOT_SECRET'); process.exit(1); }
-    log(`Phần ${SHARD + 1}/${OF} · ${os.cpus().length} nhân CPU`);
-    const jobs = await http(`/api/tsumego/ai/jobs?v=${SOLVER_VERSION}&shard=${SHARD}&of=${OF}${LIMIT ? '&limit=' + LIMIT : ''}`);
+    log(`Phần ${SHARD + 1}/${OF} · ${os.cpus().length} nhân CPU · mạng ${BIG ? 'lớn b18' : 'nhỏ lionffen'}`);
+    const jobs = await http(`/api/tsumego/ai/jobs?v=${VERSION}${BIG ? '&net=big' : ''}&shard=${SHARD}&of=${OF}${LIMIT ? '&limit=' + LIMIT : ''}`);
     const problems = jobs.problems;
     log(`Nhận ${problems.length} bài (${problems.filter(p => p.mode === 'tree').length} bài dựng cây, còn lại chỉ ước độ khó)`);
     if (!problems.length) { log('✅ Không còn bài nào cần làm.'); return; }
 
-    await ensureEngine(undefined, ['fast', 'human']);
+    await ensureEngine(undefined, BIG ? ['fast', 'big', 'human'] : ['fast', 'human']);
     if (!has(MODELS.fast)) throw new Error('Thiếu mạng lionffen');
+    if (BIG && !has(MODELS.big)) throw new Error('Thiếu mạng b18');
     const cpus = os.cpus().length;
     const cfg = path.join(ENGINE, 'tsumego.cfg');
     fs.writeFileSync(cfg, [
@@ -54,7 +59,7 @@ async function main() {
         `numAnalysisThreads = ${CONCURRENCY}`, `numSearchThreadsPerAnalysisThread = ${Math.max(1, cpus)}`,
         `nnMaxBatchSize = ${Math.max(8, cpus * 2)}`, 'nnCacheSizePowerOfTwo = 21', 'nnMutexPoolSizePowerOfTwo = 15'
     ].join('\n') + '\n');
-    const solver = new KataGo('giải', ['-config', cfg, '-model', MODELS.fast.file]);
+    const solver = new KataGo('giải', ['-config', cfg, '-model', (BIG ? MODELS.big : MODELS.fast).file]);
     const human = new KataGo('người', ['-config', CFG_HUMAN, '-model', MODELS.fast.file, '-human-model', MODELS.human.file]);
     await Promise.all([solver.start(), human.start()]);
     log('✅ KataGo sẵn sàng');
@@ -68,7 +73,7 @@ async function main() {
         if (!pending.length || (!force && pending.length < 20 && Date.now() - lastFlush < 180000)) return;
         const batch = pending.splice(0, pending.length);
         lastFlush = Date.now();
-        try { await http('/api/tsumego/ai/results', { v: SOLVER_VERSION, results: batch }); }
+        try { await http('/api/tsumego/ai/results', { v: VERSION, results: batch }); }
         catch (e) { log('⚠️ Gửi kết quả lỗi, giữ lại gửi sau: ' + e.message); pending.unshift(...batch); if (e.fatal) throw e; }
     };
 
@@ -79,7 +84,7 @@ async function main() {
             const p = problems[next++];
             const t0 = Date.now();
             let r;
-            try { r = await solveProblem(p, { analyze, humanAnalyze }); }
+            try { r = await solveProblem(p, { analyze, humanAnalyze, opts: OPTS }); }
             catch (e) { r = { pid: p.pid, status: 'skip', why: e.message }; }
             r.book = p.r;
             r.sec = Math.round((Date.now() - t0) / 100) / 10;

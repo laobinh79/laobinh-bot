@@ -1,4 +1,4 @@
 limit=0
 shards=20
-version=3
-# chạy toàn kho bằng bộ giải v3 (máy chỉ đi quanh quân đề thêm 1 đường)
+net=big
+# chạy lại bằng mạng lớn b18 các bài mạng nhỏ chưa xác nhận được (tự chạy tiếp tới khi xong)

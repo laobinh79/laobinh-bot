@@ -13,12 +13,19 @@ on:
       shards:
         description: 'Số máy chạy song song (1–20)'
         default: '20'
+      net:
+        description: 'Mạng AI: fast (nhỏ, chạy cả kho) hoặc big (lớn, chạy lại bài chưa xác nhận được)'
+        default: 'fast'
+      round:
+        description: 'Lượt thứ mấy (tự tăng khi chạy tiếp)'
+        default: '1'
   push:
     branches: [main]
     paths: ['tsumego/trigger.txt']
 
 permissions:
   contents: read
+  actions: write      # để tự chạy tiếp khi hết giờ mà chưa xong
 
 concurrency:
   group: ai-tsumego
@@ -32,16 +39,22 @@ jobs:
       shards: ${{ steps.p.outputs.shards }}
       of: ${{ steps.p.outputs.of }}
       limit: ${{ steps.p.outputs.limit }}
+      net: ${{ steps.p.outputs.net }}
+      round: ${{ steps.p.outputs.round }}
     steps:
       - uses: actions/checkout@v5
       - id: p
         run: |
-          LIMIT="${{ inputs.limit }}"; SHARDS="${{ inputs.shards }}"
+          LIMIT="${{ inputs.limit }}"; SHARDS="${{ inputs.shards }}"; NET="${{ inputs.net }}"; ROUND="${{ inputs.round }}"
           if [ -z "$SHARDS" ] && [ -f tsumego/trigger.txt ]; then
             LIMIT=$(grep -oP '^limit=\K\d+' tsumego/trigger.txt || echo 0)
             SHARDS=$(grep -oP '^shards=\K\d+' tsumego/trigger.txt || echo 20)
+            NET=$(grep -oP '^net=\K\w+' tsumego/trigger.txt || echo fast)
           fi
-          LIMIT=${LIMIT:-0}; SHARDS=${SHARDS:-20}
+          LIMIT=${LIMIT:-0}; SHARDS=${SHARDS:-20}; NET=${NET:-fast}; ROUND=${ROUND:-1}
+          [ "$NET" != "big" ] && NET=fast
+          echo "net=$NET" >> "$GITHUB_OUTPUT"
+          echo "round=$ROUND" >> "$GITHUB_OUTPUT"
           [ "$SHARDS" -lt 1 ] && SHARDS=1; [ "$SHARDS" -gt 20 ] && SHARDS=20
           echo "limit=$LIMIT" >> "$GITHUB_OUTPUT"
           echo "of=$SHARDS" >> "$GITHUB_OUTPUT"
@@ -77,18 +90,30 @@ jobs:
           SERVER_URL: ${{ vars.SERVER_URL || 'https://laobinh-go.laobinh79.workers.dev' }}
           BOT_SECRET: ${{ secrets.BOT_SECRET }}
           GH_API_TOKEN: ${{ github.token }}
-        run: node tsumego/run.js --shard ${{ matrix.shard }} --of ${{ needs.plan.outputs.of }} --limit ${{ needs.plan.outputs.limit }} --minutes 330
+        run: node tsumego/run.js --shard ${{ matrix.shard }} --of ${{ needs.plan.outputs.of }} --limit ${{ needs.plan.outputs.limit }} --net ${{ needs.plan.outputs.net }} --minutes 330
 
   finish:
-    name: Tính lại độ khó cả kho
-    needs: solve
+    name: Tính lại độ khó / chạy tiếp nếu chưa xong
+    needs: [plan, solve]
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - name: Gọi web tính lại độ khó
+      - name: Gọi web tính lại độ khó, còn bài thì tự chạy lượt tiếp
         env:
           SERVER_URL: ${{ vars.SERVER_URL || 'https://laobinh-go.laobinh79.workers.dev' }}
           BOT_SECRET: ${{ secrets.BOT_SECRET }}
+          GH_TOKEN: ${{ github.token }}
+          NET: ${{ needs.plan.outputs.net }}
+          ROUND: ${{ needs.plan.outputs.round }}
+          SHARDS: ${{ needs.plan.outputs.of }}
+          LIMIT: ${{ needs.plan.outputs.limit }}
         run: |
           curl -s -X POST -H "x-bot-secret: $BOT_SECRET" -H "content-type: application/json" "$SERVER_URL/api/tsumego/ai/recalibrate" -d '{}'
           echo
+          V=3; Q=""; [ "$NET" = "big" ] && V=4 && Q="&net=big"
+          LEFT=$(curl -s -H "x-bot-secret: $BOT_SECRET" "$SERVER_URL/api/tsumego/ai/jobs?v=$V$Q&shard=0&of=1&limit=1" | jq -r '.remaining // 0')
+          echo "Còn $LEFT bài chưa làm (lượt $ROUND, mạng $NET)"
+          if [ "$LIMIT" = "0" ] && [ "$LEFT" -gt 0 ] && [ "$ROUND" -lt 6 ]; then
+            gh workflow run tsumego.yml -R "$GITHUB_REPOSITORY" -f limit=0 -f shards="$SHARDS" -f net="$NET" -f round=$((ROUND+1))
+            echo "Đã gọi lượt $((ROUND+1))"
+          fi
