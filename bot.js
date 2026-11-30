@@ -45,7 +45,7 @@ async function runJob(kg, job, report) {
         const res = mergeGenmove(hRes, mRes);
         const decision = chooseMove(job, res);
         const ri = res.rootInfo || {};
-        log(`🤖 ${job.roomId} [${job.rank}] nước ${job.moves.length + 1}: ${decision.resign ? 'xin thua' : decision.pass ? 'bỏ lượt' : `(${decision.x},${decision.y})`} · ${Date.now() - t0}ms · Đen ${(ri.winrate * 100 || 0).toFixed(0)}%`);
+        log(`🤖 ${job.roomId} [${job.exact || job.rank}] nước ${job.moves.length + 1}: ${decision.resign ? 'xin thua' : decision.pass ? 'bỏ lượt' : `(${decision.x},${decision.y})`} · ${Date.now() - t0}ms · Đen ${(ri.winrate * 100 || 0).toFixed(0)}%`);
         return { decision };
     }
     if (job.kind === 'ownership') {
